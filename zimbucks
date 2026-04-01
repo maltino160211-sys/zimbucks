@@ -1,0 +1,204 @@
+const express = require("express");
+const app = express();
+
+app.use(express.json());
+
+// --- DEMO DATA ---
+let user = { username: "demo", balance: 1000 };
+
+let matches = [
+  { id: 1, teamA: "Arsenal", teamB: "Chelsea", odds: { A: 2.1, D: 3.2, B: 2.8 } },
+  { id: 2, teamA: "Real Madrid", teamB: "Barcelona", odds: { A: 2.5, D: 3.0, B: 2.4 } },
+];
+
+// --- CRASH GAME ---
+function generateMultiplier() {
+  const r = Math.random();
+  return Math.max(1, (1 / (1 - r))).toFixed(2);
+}
+
+// --- API ---
+app.get("/api/user", (req, res) => res.json(user));
+app.get("/api/matches", (req, res) => res.json(matches));
+
+app.post("/api/bet", (req, res) => {
+  const { matchId, option, amount } = req.body;
+  const match = matches.find(m => m.id == matchId);
+
+  if (!match) return res.send("Match not found");
+  if (amount > user.balance) return res.send("Insufficient balance");
+
+  user.balance -= amount;
+
+  const win = Math.random() > 0.5;
+  if (win) user.balance += amount * match.odds[option];
+
+  res.json({ win, balance: user.balance });
+});
+
+app.get("/api/crash", (req, res) => {
+  res.json({ multiplier: generateMultiplier() });
+});
+
+app.post("/api/admin/add-match", (req, res) => {
+  const { teamA, teamB } = req.body;
+  const newMatch = {
+    id: matches.length + 1,
+    teamA,
+    teamB,
+    odds: { A: 2.0, D: 3.0, B: 2.5 }
+  };
+  matches.push(newMatch);
+  res.json(newMatch);
+});
+
+// --- FRONTEND ---
+app.get("/", (req, res) => {
+  res.send(`
+<!DOCTYPE html>
+<html>
+<head>
+<title>ZimBucks</title>
+<style>
+body {
+  background: #0b0f1a;
+  color: white;
+  font-family: Arial;
+}
+header {
+  background: #111827;
+  padding: 15px;
+  display: flex;
+  justify-content: space-between;
+}
+button {
+  margin: 5px;
+  padding: 8px 12px;
+  border: none;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+}
+button:hover { background: #1d4ed8; }
+.section { display: none; padding: 20px; }
+.active { display: block; }
+.card {
+  background: #1f2937;
+  padding: 10px;
+  margin: 10px 0;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h2>ZimBucks</h2>
+  <div>Balance: $<span id="balance"></span></div>
+</header>
+
+<nav>
+  <button onclick="show('sports')">Sports</button>
+  <button onclick="show('crash')">Crash</button>
+  <button onclick="show('admin')">Admin</button>
+</nav>
+
+<div id="sports" class="section active">
+  <h2>⚽ Sports Betting</h2>
+  <div id="matches"></div>
+</div>
+
+<div id="crash" class="section">
+  <h2>✈️ Crash Game</h2>
+  <button onclick="playCrash()">Start</button>
+  <h3 id="crashResult"></h3>
+</div>
+
+<div id="admin" class="section">
+  <h2>Admin Panel</h2>
+  <input id="teamA" placeholder="Team A">
+  <input id="teamB" placeholder="Team B">
+  <button onclick="addMatch()">Add Match</button>
+</div>
+
+<script>
+function show(section) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.getElementById(section).classList.add('active');
+}
+
+async function loadUser() {
+  const res = await fetch('/api/user');
+  const data = await res.json();
+  document.getElementById('balance').innerText = data.balance.toFixed(2);
+}
+
+async function loadMatches() {
+  const res = await fetch('/api/matches');
+  const data = await res.json();
+
+  const container = document.getElementById('matches');
+  container.innerHTML = "";
+
+  data.forEach(m => {
+    container.innerHTML += \`
+      <div class="card">
+        <b>\${m.teamA} vs \${m.teamB}</b><br/>
+        <button onclick="bet(\${m.id}, 'A')">Home (\${m.odds.A})</button>
+        <button onclick="bet(\${m.id}, 'D')">Draw (\${m.odds.D})</button>
+        <button onclick="bet(\${m.id}, 'B')">Away (\${m.odds.B})</button>
+      </div>
+    \`;
+  });
+}
+
+async function bet(matchId, option) {
+  const amount = prompt("Enter amount:");
+  if (!amount) return;
+
+  const res = await fetch('/api/bet', {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ matchId, option, amount: Number(amount) })
+  });
+
+  const data = await res.json();
+  alert(data.win ? "You won!" : "You lost!");
+  loadUser();
+}
+
+async function playCrash() {
+  const display = document.getElementById('crashResult');
+  display.innerText = "Flying...";
+
+  const res = await fetch('/api/crash');
+  const data = await res.json();
+
+  setTimeout(() => {
+    display.innerText = "Crashed at " + data.multiplier + "x";
+  }, 1500);
+}
+
+async function addMatch() {
+  const teamA = document.getElementById('teamA').value;
+  const teamB = document.getElementById('teamB').value;
+
+  await fetch('/api/admin/add-match', {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ teamA, teamB })
+  });
+
+  loadMatches();
+}
+
+loadUser();
+loadMatches();
+</script>
+
+</body>
+</html>
+  `);
+});
+
+app.listen(3000, () => console.log("Running on http://localhost:3000"));
